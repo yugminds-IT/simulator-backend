@@ -1,0 +1,64 @@
+// Simulator's own database. Yugminds tables are never here: users, schools and rosters are read live from Yugminds.
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+/// One book a Yugminds student may open. studentId / assignedBy are Yugminds User ids (no FK: different database).
+model BookAssignment {
+  id         String   @id @default(uuid())
+  studentId  Int
+  book       String
+  assignedBy Int
+  createdAt  DateTime @default(now())
+  /// true = taken back from this one student; a section grant then no longer gives it to them
+  off        Boolean  @default(false)
+
+  @@unique([studentId, book])
+  @@index([studentId])
+}
+
+/// Last time a Yugminds user signed in to the simulator (admin Teachers directory).
+model SimUserSeen {
+  userId    Int      @id
+  role      String
+  firstSeen DateTime @default(now())
+  lastSeen  DateTime @default(now())
+}
+
+/// Admin switches, e.g. key "studentsOpen" → true/false.
+model SimSetting {
+  key       String   @id
+  value     Json
+  updatedBy Int
+  updatedAt DateTime @updatedAt
+}
+
+/// What one user did in the simulator, any role: kind "lesson" = a lesson they finished, kind "part" = a component they opened.
+/// item = the frontend id (e.g. "l1-blink", "esp32"). userId is a Yugminds User id (no FK: different database).
+model Progress {
+  userId Int
+  kind   String
+  item   String
+  at     DateTime @default(now())
+
+  @@id([userId, kind, item])
+  @@index([userId])
+}
+
+/// A book given to a whole section: everyone placed in it now or later gets it. grade/section are normalised ("Section A" → "a").
+model SectionBook {
+  id         String   @id @default(uuid())
+  schoolId   String
+  grade      String
+  section    String
+  book       String
+  assignedBy Int
+  createdAt  DateTime @default(now())
+
+  @@unique([schoolId, grade, section, book])
+  @@index([schoolId])
+}
