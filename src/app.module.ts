@@ -7,6 +7,7 @@ import { AssignmentsController } from './assignments/assignments.controller';
 import { AuthController } from './auth/auth.controller';
 import { AuthGuard } from './auth/auth.guard';
 import { AuthService } from './auth/auth.service';
+import { GrantsController } from './grants.controller';
 import { PrismaService } from './prisma.service';
 import { ProgressController } from './progress/progress.controller';
 import { YugmindsService } from './yugminds/yugminds.service';
@@ -20,7 +21,7 @@ class HealthController { @Get() ok() { return { ok: true }; } }
     JwtModule.register({ secret: process.env.SIM_JWT_SECRET, signOptions: { expiresIn: '12h' } }),
     ThrottlerModule.forRoot([{ ttl: 60_000, limit: 300 }]),
   ],
-  controllers: [HealthController, AuthController, AssignmentsController, AdminController, ProgressController],
+  controllers: [HealthController, AuthController, AssignmentsController, AdminController, GrantsController, ProgressController],
   providers: [YugmindsService, PrismaService, AuthService, AuthGuard, { provide: APP_GUARD, useClass: ThrottlerGuard }],
 })
 export class AppModule {}

@@ -40,20 +40,40 @@ export class YugmindsService implements OnModuleDestroy {
     return s?.isActive !== false;
   }
 
+  /** Sections a teacher teaches (school, grade, section). */
+  teacherSections(teacherId: number) {
+    return this.rows<TeacherSection>(
+      `SELECT t."schoolId", g.name AS grade, s.name AS section FROM "TeacherSectionAssignment" t
+       JOIN "Section" s ON s.id = t."sectionId" JOIN "Grade" g ON g.id = s."gradeId" WHERE t."teacherId" = $1`, [teacherId]);
+  }
+
+  /** Schools a school admin runs. */
+  async adminSchools(userId: number) {
+    return (await this.rows<{ schoolId: string }>(`SELECT "schoolId" FROM "SchoolAdmin" WHERE "userId" = $1`, [userId])).map((s) => s.schoolId);
+  }
+
   /** Students this user may assign books to: a teacher's own sections, or a school admin's whole schools. */
   async rosterFor(user: { id: number; role: string }, schoolId?: string): Promise<RosterStudent[]> {
     if (user.role === 'admin') return schoolId ? this.students([schoolId]) : [];
     if (user.role === 'teacher') {
-      const sections = await this.rows<TeacherSection>(
-        `SELECT t."schoolId", g.name AS grade, s.name AS section FROM "TeacherSectionAssignment" t
-         JOIN "Section" s ON s.id = t."sectionId" JOIN "Grade" g ON g.id = s."gradeId" WHERE t."teacherId" = $1`, [user.id]);
+      const sections = await this.teacherSections(user.id);
       return inTeacherSections(sections, await this.students([...new Set(sections.map((s) => s.schoolId))]));
     }
-    if (user.role === 'school_admin') {
-      const schools = await this.rows<{ schoolId: string }>(`SELECT "schoolId" FROM "SchoolAdmin" WHERE "userId" = $1`, [user.id]);
-      return this.students(schools.map((s) => s.schoolId));
-    }
+    if (user.role === 'school_admin') return this.students(await this.adminSchools(user.id));
     return [];
+  }
+
+  /** A school's grades and their sections, as set up in YugMinds (names as typed there, e.g. "Grade 5", "Section A"). */
+  schoolStructure(schoolId: string) {
+    return this.rows<{ grade: string; section: string | null }>(
+      `SELECT g.name AS grade, s.name AS section FROM "Grade" g LEFT JOIN "Section" s ON s."gradeId" = g.id
+       WHERE g."schoolId" = $1 ORDER BY g.name, s.name`, [schoolId]);
+  }
+
+  /** Every active, placed student in every school (overview counts). */
+  async allStudents() {
+    const ids = (await this.rows<{ id: string }>(`SELECT id FROM "School" WHERE "deletedAt" IS NULL`, [])).map((s) => s.id);
+    return this.students(ids);
   }
 
   /** Active, non-deleted students among these ids (admin may assign any of them). */
@@ -106,7 +126,6 @@ export class YugmindsService implements OnModuleDestroy {
        LEFT JOIN "Profile" p ON p."userId" = u.id WHERE u.id = ANY($1)`, [ids]);
   }
 
-  /** School of each of these students (active enrolment). */
   /** Name, role and school for anyone (students: their active school; staff: their tenant school). */
   people(ids: number[]) {
     if (!ids.length) return Promise.resolve([]);
@@ -117,17 +136,10 @@ export class YugmindsService implements OnModuleDestroy {
        FROM "User" u LEFT JOIN "Profile" p ON p."userId" = u.id WHERE u.id = ANY($1)`, [ids]);
   }
 
-  /** Where one student sits now (school, grade, section), for section-wide books. */
-  placement(studentId: number) {
+  /** Where these students sit now (school, grade, section), for grants. */
+  placements(studentIds: number[]) {
     return this.rows<{ id: number; schoolId: string; grade: string | null; section: string | null }>(
-      `SELECT "studentId" AS id, "schoolId", grade, section FROM "StudentSchool" WHERE "studentId" = $1 AND "isActive"`, [studentId]);
-  }
-
-  schoolOf(ids: number[]) {
-    if (!ids.length) return Promise.resolve([]);
-    return this.rows<{ studentId: number; schoolId: string; school: string }>(
-      `SELECT ss."studentId", ss."schoolId", sc.name AS school FROM "StudentSchool" ss JOIN "School" sc ON sc.id = ss."schoolId"
-       WHERE ss."studentId" = ANY($1) AND ss."isActive"`, [ids]);
+      `SELECT "studentId" AS id, "schoolId", grade, section FROM "StudentSchool" WHERE "studentId" = ANY($1) AND "isActive"`, [studentIds]);
   }
 
   students(schoolIds: string[]) {

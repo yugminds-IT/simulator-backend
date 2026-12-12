@@ -3,6 +3,7 @@
 -- Every account's password: SimTest#2026
 --   teacher@sim.test (Section A of Grade 5) · schooladmin@sim.test · student.a@sim.test (5-A) · student.b@sim.test (5-B)
 --   closed@sim.test (school deactivated → 403) · inactive@sim.test (inactive → 401) · admin@sim.test (YugMinds admin)
+--   student.c@sim.test (Demo School 6-A) · student.d@sim.test (Lake View School 5-A)
 CREATE TYPE "Role" AS ENUM ('admin', 'school_admin', 'teacher', 'student');
 CREATE TABLE "School" (id text PRIMARY KEY, name text NOT NULL, "isActive" boolean NOT NULL DEFAULT true, city text, "deletedAt" timestamp);
 CREATE TABLE "User" (id serial PRIMARY KEY, email text UNIQUE NOT NULL, password text NOT NULL, role "Role" NOT NULL,
@@ -35,3 +36,12 @@ INSERT INTO "Profile" VALUES ('p7', 7, 'Ada Admin');
 CREATE TABLE IF NOT EXISTS "TeacherSchool" (id text PRIMARY KEY, "teacherId" int NOT NULL, "schoolId" text NOT NULL);
 INSERT INTO "TeacherSchool" VALUES ('ts1', 1, 's1');
 SELECT setval('"User_id_seq"', 7);
+-- More classes for the access tree: Grade 6 (A) in Demo School, and a second school with one student
+INSERT INTO "Grade" VALUES ('g6', 's1', 'Grade 6'), ('g5b', 's3', 'Grade 5');
+INSERT INTO "Section" VALUES ('sec6A', 'g6', 'Section A'), ('sec3A', 'g5b', 'A');
+INSERT INTO "School" (id, name, "isActive", city) VALUES ('s3', 'Lake View School', true, 'Chennai');
+INSERT INTO "User" (id, email, password, role, "isActive", "tenantId") SELECT 8, 'student.c@sim.test', password, 'student', true, 's1' FROM "User" WHERE id = 1;
+INSERT INTO "User" (id, email, password, role, "isActive", "tenantId") SELECT 9, 'student.d@sim.test', password, 'student', true, 's3' FROM "User" WHERE id = 1;
+INSERT INTO "Profile" VALUES ('p8', 8, 'Chitra Student'), ('p9', 9, 'Dev Student');
+INSERT INTO "StudentSchool" VALUES ('e8', 8, 's1', 'Grade 6', 'Section A', true), ('e9', 9, 's3', '5', 'A', true);
+SELECT setval('"User_id_seq"', 9);

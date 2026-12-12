@@ -1,8 +1,8 @@
 import { ForbiddenException, Injectable, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcrypt';
-import { ASSIGNABLE_IDS, BOOK_IDS } from '../books';
-import { applySectionBooks } from '../assignments/section-books';
+import { granted, schoolBooks, studentBooks, type Grant } from '../access';
+import { BOOK_IDS } from '../books';
 import { PrismaService } from '../prisma.service';
 import { YmUser, YugmindsService } from '../yugminds/yugminds.service';
 
@@ -46,12 +46,28 @@ export class AuthService {
     return (await this.db.simSetting.findUnique({ where: { key: 'studentsOpen' } }))?.value === true;
   }
 
-  /** Admins open every book; teachers and school admins every assignable one; a student only what was assigned. */
+  /** Grants in these schools. */
+  grants(schoolIds: string[]): Promise<Grant[]> {
+    if (!schoolIds.length) return Promise.resolve([]);
+    return this.db.accessGrant.findMany({ where: { schoolId: { in: schoolIds } }, select: { schoolId: true, grade: true, section: true, book: true } });
+  }
+
+  /** Admins open every book; a teacher what was pushed to their sections; a school admin what was pushed anywhere in their school;
+   *  a student what was pushed to their section, plus extras, minus books switched off for them. */
   async booksFor(user: SimUser) {
     if (user.role === 'admin') return BOOK_IDS;
-    if (STAFF.includes(user.role)) return ASSIGNABLE_IDS;
-    await applySectionBooks(this.db, await this.ym.placement(user.id)); // joined a section after its books were given
-    const rows = await this.db.bookAssignment.findMany({ where: { studentId: user.id, off: false }, select: { book: true } });
-    return ASSIGNABLE_IDS.filter((b) => rows.some((r) => r.book === b));
+    let got: Set<string>;
+    if (user.role === 'teacher') {
+      const sections = await this.ym.teacherSections(user.id);
+      got = granted(await this.grants(sections.map((s) => s.schoolId)), sections);
+    } else if (user.role === 'school_admin') {
+      const schools = await this.ym.adminSchools(user.id);
+      got = schoolBooks(await this.grants(schools), schools);
+    } else {
+      const places = await this.ym.placements([user.id]);
+      const overrides = await this.db.bookAssignment.findMany({ where: { studentId: user.id }, select: { book: true, off: true } });
+      got = studentBooks(await this.grants(places.map((p) => p.schoolId)), places, overrides);
+    }
+    return BOOK_IDS.filter((b) => got.has(b));
   }
 }

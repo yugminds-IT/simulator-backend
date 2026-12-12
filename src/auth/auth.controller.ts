@@ -3,7 +3,7 @@ import { Throttle } from '@nestjs/throttler';
 import { Transform } from 'class-transformer';
 import { IsEmail, IsString, MaxLength } from 'class-validator';
 import type { Request, Response } from 'express';
-import { ASSIGNABLE } from '../books';
+import { BOOKS, MODULES } from '../books';
 import { AuthGuard, COOKIE } from './auth.guard';
 import { AuthService, SimUser } from './auth.service';
 
@@ -43,6 +43,6 @@ export class AuthController {
   }
 
   private async me(user: SimUser) {
-    return { user, books: await this.auth.booksFor(user), catalog: ASSIGNABLE };
+    return { user, books: await this.auth.booksFor(user), catalog: BOOKS, modules: MODULES };
   }
 }

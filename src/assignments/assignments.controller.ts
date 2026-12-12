@@ -1,64 +1,66 @@
 import { BadRequestException, Body, Controller, ForbiddenException, Get, Put, Query, Req, UseGuards } from '@nestjs/common';
-import { ArrayMaxSize, ArrayMinSize, ArrayUnique, IsArray, IsIn, IsInt, IsOptional, IsString } from 'class-validator';
-import { ASSIGNABLE_IDS } from '../books';
+import { ArrayMaxSize, ArrayUnique, IsArray, IsIn, IsInt } from 'class-validator';
+import { granted, studentBooks } from '../access';
+import { BOOK_IDS } from '../books';
 import { AuthGuard, StaffOnly } from '../auth/auth.guard';
-import type { SimUser } from '../auth/auth.service';
+import { AuthService, type SimUser } from '../auth/auth.service';
 import { PrismaService } from '../prisma.service';
-import { norm } from '../yugminds/roster';
-import { applySectionBooks } from './section-books';
 import { YugmindsService } from '../yugminds/yugminds.service';
 
 class AssignDto {
   @IsArray() @ArrayUnique() @ArrayMaxSize(2000) @IsInt({ each: true }) studentIds: number[];
-  @IsArray() @IsIn(ASSIGNABLE_IDS, { each: true }) add: string[];
-  @IsArray() @IsIn(ASSIGNABLE_IDS, { each: true }) remove: string[];
-  /** [schoolId, grade, section] when the whole section's spine was clicked: the change also covers students who join later */
-  @IsOptional() @IsArray() @ArrayMinSize(3) @ArrayMaxSize(3) @IsString({ each: true }) section?: string[];
+  @IsArray() @IsIn(BOOK_IDS, { each: true }) add: string[];
+  @IsArray() @IsIn(BOOK_IDS, { each: true }) remove: string[];
 }
 type Req = { simUser: SimUser };
 
+/**
+ * Per-student changes on top of the admin's grants (BookAssignment rows). Teachers and school admins can switch a granted
+ * book off or back on for their own students; only an admin can give one student a book outside any grant.
+ */
 @Controller()
 @UseGuards(AuthGuard)
 export class AssignmentsController {
-  constructor(private ym: YugmindsService, private db: PrismaService) {}
+  constructor(private ym: YugmindsService, private db: PrismaService, private auth: AuthService) {}
 
-  /** Students the caller may assign, each with the books they have now. */
+  /** Students the caller may manage, each with the books they can open (books) and the books granted to their section (granted). */
   @StaffOnly()
   @Get('roster')
   async roster(@Req() req: Req, @Query('schoolId') schoolId?: string) {
     if (req.simUser.role === 'admin' && !schoolId) throw new BadRequestException('Pick a school');
     const students = await this.ym.rosterFor(req.simUser, schoolId);
-    await applySectionBooks(this.db, students); // newcomers to a section get its books
-    const rows = await this.db.bookAssignment.findMany({ where: { studentId: { in: students.map((s) => s.id) }, off: false }, select: { studentId: true, book: true } });
-    return { students: students.map((s) => ({ ...s, books: rows.filter((r) => r.studentId === s.id).map((r) => r.book) })) };
+    const grants = await this.auth.grants([...new Set(students.map((s) => s.schoolId))]);
+    const rows = await this.db.bookAssignment.findMany({ where: { studentId: { in: students.map((s) => s.id) } }, select: { studentId: true, book: true, off: true } });
+    return { students: students.map((s) => ({ ...s,
+      books: [...studentBooks(grants, [s], rows.filter((r) => r.studentId === s.id))],
+      granted: [...granted(grants, [s])] })) };
   }
 
-  /** Add and/or remove books for many students at once. Every student must be in the caller's roster (admins: any active student). */
+  /** Switch books on/off for many students at once. Every student must be in the caller's roster (admins: any active student). */
   @StaffOnly()
   @Put('assignments')
   async assign(@Req() req: Req, @Body() dto: AssignDto) {
     if (dto.add.some((b) => dto.remove.includes(b))) throw new BadRequestException('A book cannot be added and removed at once');
-    const mine = req.simUser.role === 'admin' // admins: any active student
+    const admin = req.simUser.role === 'admin';
+    const mine = admin
       ? await this.ym.activeStudentIds(dto.studentIds)
       : new Set((await this.ym.rosterFor(req.simUser)).map((s) => s.id));
     if (dto.studentIds.some((id) => !mine.has(id))) throw new ForbiddenException('Some of these students are not in your sections');
-    const sec = dto.section && { schoolId: dto.section[0], grade: norm(dto.section[1]), section: norm(dto.section[2]) };
-    if (sec) { // the caller must hold this section: one of their own students sits in it
-      const roster = await this.ym.rosterFor(req.simUser, req.simUser.role === 'admin' ? sec.schoolId : undefined);
-      if (!roster.some((s) => s.schoolId === sec.schoolId && norm(s.grade) === sec.grade && norm(s.section) === sec.section))
-        throw new ForbiddenException('That section is not one of yours');
+    const places = await this.ym.placements(dto.studentIds);
+    const grants = await this.auth.grants([...new Set(places.map((p) => p.schoolId))]);
+    // Each touched (student, book) ends in one state: granted+on → no row, granted+off → off row, extra → on row, not granted+off → no row.
+    const data: { studentId: number; book: string; off: boolean; assignedBy: number }[] = [];
+    for (const studentId of dto.studentIds) {
+      const lic = granted(grants, places.filter((p) => p.id === studentId));
+      for (const book of dto.add) if (!lic.has(book)) {
+        if (!admin) throw new ForbiddenException('That book has not been given to this section yet');
+        data.push({ studentId, book, off: false, assignedBy: req.simUser.id });
+      }
+      for (const book of dto.remove) if (lic.has(book)) data.push({ studentId, book, off: true, assignedBy: req.simUser.id });
     }
-    const by = req.simUser.id, ids = { studentId: { in: dto.studentIds } };
     await this.db.$transaction([
-      // whole section: drop its rows; one student: mark the row off, so the section grant does not hand it back
-      sec ? this.db.bookAssignment.deleteMany({ where: { ...ids, book: { in: dto.remove } } })
-        : this.db.bookAssignment.updateMany({ where: { ...ids, book: { in: dto.remove } }, data: { off: true } }),
-      this.db.bookAssignment.createMany({ data: dto.studentIds.flatMap((studentId) => dto.add.map((book) => ({ studentId, book, assignedBy: by }))), skipDuplicates: true }),
-      this.db.bookAssignment.updateMany({ where: { ...ids, book: { in: dto.add } }, data: { off: false } }),
-      ...(sec ? [
-        this.db.sectionBook.deleteMany({ where: { ...sec, book: { in: dto.remove } } }),
-        this.db.sectionBook.createMany({ data: dto.add.map((book) => ({ ...sec, book, assignedBy: by })), skipDuplicates: true }),
-      ] : []),
+      this.db.bookAssignment.deleteMany({ where: { studentId: { in: dto.studentIds }, book: { in: [...dto.add, ...dto.remove] } } }),
+      this.db.bookAssignment.createMany({ data }),
     ]);
     return { ok: true };
   }
