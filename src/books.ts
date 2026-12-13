@@ -17,7 +17,7 @@ export const BOOKS: Book[] = [
   { id: 'l2', module: 'robotics', kit: 'Robo Coders kit', title: 'Level 2: Sense the world', blurb: 'Sensors and the screen' },
   { id: 'l3', module: 'robotics', kit: 'Robo Coders kit', title: 'Level 3: Build a robot car', blurb: 'Motors and the car' },
   { id: 'r1', module: 'robotics', kit: 'ESP32 Board kit', title: 'Level 1: Meet the board', blurb: 'The board and first projects' },
-  { id: 'r2', module: 'robotics', kit: 'ESP32 Board kit', title: 'Level 2: Motors and sensors', blurb: 'L293D motors and sensors', soon: true },
+  { id: 'r2', module: 'robotics', kit: 'ESP32 Board kit', title: 'Level 2: Motors and sensors', blurb: 'Sensors, alarms and motors' },
   { id: 'r3', module: 'robotics', kit: 'ESP32 Board kit', title: 'Level 3: Robot projects', blurb: 'Robots that move on their own', soon: true },
   { id: 'jr', module: 'robotics', kit: 'Jr. Explorer kit', title: 'Level 1: Inputs and outputs', blurb: 'No-code projects' },
   { id: 'j2', module: 'robotics', kit: 'Jr. Explorer kit', title: 'Level 2: Sensors', blurb: 'Light, sound and touch', soon: true },
