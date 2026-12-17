@@ -10,10 +10,16 @@ class ProgressDto {
   @IsOptional() @IsArray() @ArrayMaxSize(500) @Matches(ID, { each: true }) addLessons?: string[];
   @IsOptional() @IsArray() @ArrayMaxSize(500) @Matches(ID, { each: true }) removeLessons?: string[];
   @IsOptional() @IsArray() @ArrayMaxSize(500) @Matches(ID, { each: true }) addParts?: string[];
+  @IsOptional() @IsArray() @ArrayMaxSize(500) @Matches(ID, { each: true }) addBuilds?: string[]; // a build finished, with or without help
+  @IsOptional() @IsArray() @ArrayMaxSize(500) @Matches(ID, { each: true }) addSelfBuilds?: string[]; // a build finished with no help
 }
+/** response field → Progress.kind */
+const KINDS = { lessons: 'lesson', parts: 'part', builds: 'build', selfBuilds: 'buildself' } as const;
+type Lists = Record<keyof typeof KINDS, string[]>;
+const lists = (rows: { kind: string; item: string }[]) => Object.fromEntries(Object.entries(KINDS).map(([k, kind]) => [k, rows.filter((r) => r.kind === kind).map((r) => r.item)])) as Lists;
 type Req = { simUser: SimUser };
 
-/** Lessons finished and parts explored, saved per signed-in user (students, teachers, admins alike). Writes only the simulator DB. */
+/** Lessons finished, parts explored and builds finished, saved per signed-in user (students, teachers, admins alike). Writes only the simulator DB. */
 @Controller()
 @UseGuards(AuthGuard)
 export class ProgressController {
@@ -22,12 +28,12 @@ export class ProgressController {
   @Get('progress')
   async mine(@Req() req: Req) {
     const rows = await this.db.progress.findMany({ where: { userId: req.simUser.id }, select: { kind: true, item: true } });
-    return { lessons: rows.filter((r) => r.kind === 'lesson').map((r) => r.item), parts: rows.filter((r) => r.kind === 'part').map((r) => r.item) };
+    return lists(rows);
   }
 
   @Put('progress')
   async save(@Req() req: Req, @Body() dto: ProgressDto) {
-    const add = [...(dto.addLessons ?? []).map((item) => ({ kind: 'lesson', item })), ...(dto.addParts ?? []).map((item) => ({ kind: 'part', item }))];
+    const add = ([['lesson', dto.addLessons], ['part', dto.addParts], ['build', dto.addBuilds], ['buildself', dto.addSelfBuilds]] as const).flatMap(([kind, ids]) => (ids ?? []).map((item) => ({ kind, item })));
     const remove = dto.removeLessons ?? [];
     if (remove.some((x) => dto.addLessons?.includes(x))) throw new BadRequestException('A lesson cannot be added and removed at once');
     const userId = req.simUser.id;
@@ -46,18 +52,15 @@ export class ProgressController {
     const roster = await this.ym.rosterFor(req.simUser, schoolId);
     const by = await this.byUser(roster.map((s) => s.id));
     return { people: roster.map((s) => ({ id: s.id, name: s.name, grade: s.grade, section: s.section,
-      last: by.get(s.id)?.last ?? null, lessons: by.get(s.id)?.lessons ?? [], parts: by.get(s.id)?.parts ?? [] })) };
+      last: by.get(s.id)?.last ?? null, ...(by.get(s.id) ?? lists([])) })) };
   }
 
-  /** userId → lessons finished, parts opened, latest activity (all users, or just these). */
+  /** userId → lessons finished, parts opened, builds finished, latest activity (all users, or just these). */
   private async byUser(ids?: number[]) {
     const rows = await this.db.progress.findMany({ where: ids ? { userId: { in: ids } } : {}, orderBy: { at: 'desc' }, take: 100_000 });
-    const by = new Map<number, { lessons: string[]; parts: string[]; last: Date }>();
-    for (const r of rows) {
-      const u = by.get(r.userId) ?? by.set(r.userId, { lessons: [], parts: [], last: r.at }).get(r.userId)!;
-      (r.kind === 'lesson' ? u.lessons : u.parts).push(r.item);
-    }
-    return by;
+    const groups = new Map<number, typeof rows>();
+    for (const r of rows) (groups.get(r.userId) ?? groups.set(r.userId, []).get(r.userId)!).push(r);
+    return new Map([...groups].map(([id, rs]) => [id, { ...lists(rs), last: rs[0].at }])); // newest first: rs[0] is the latest activity
   }
 
   /** YugMinds admins: everyone who has started, with what they finished and opened, newest activity first. */
@@ -68,7 +71,7 @@ export class ProgressController {
     const people = new Map((await this.ym.people([...by.keys()])).map((p) => [p.id, p]));
     return {
       people: [...by].map(([id, p]) => ({ id, name: people.get(id)?.name ?? `#${id}`, role: people.get(id)?.role ?? 'unknown',
-        school: people.get(id)?.school ?? null, last: p.last, lessons: p.lessons, parts: p.parts })),
+        school: people.get(id)?.school ?? null, ...p })),
     };
   }
 }
